@@ -1,0 +1,8 @@
+/.lua/
+/.luarocks/
+/lua_modules/
+/logs/
+/*_temp/
+/dist/
+*.rock
+luacov.*

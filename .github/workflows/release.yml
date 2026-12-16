@@ -1,0 +1,78 @@
+name: Release
+
+# A tag v<version> on main whose version is the one of the rockspec exponentialcms-client-<version>-1.rockspec (and
+# of VERSION in exponentialcms/init.lua) becomes a GitHub release with the source rock and SHA256SUMS and, once the
+# owner has set the repository secret LUAROCKS_API_KEY (OWNER-CHECKLIST.md), the rock exponentialcms-client on
+# luarocks.org. A published version is never changed or replaced; the next fix is the next version (0.0.9, 0.0.10).
+
+on:
+  push:
+    tags: ['v*']
+  # A tag whose push started no run, or LuaRocks after the API key was set: run it by hand
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The existing tag v<version> to release'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: The tag is on main and is the version of the rockspec
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          version="${tag#v}"
+          rockspec="exponentialcms-client-$version-1.rockspec"
+          [ -f "$rockspec" ] || { echo "::error::no $rockspec for the tag $tag"; exit 1; }
+          grep -q "^version = \"$version-1\"$" "$rockspec" || { echo "::error::$rockspec is not version $version-1"; exit 1; }
+          grep -q "tag = \"$tag\"" "$rockspec" || { echo "::error::$rockspec does not name the tag $tag"; exit 1; }
+          grep -q "^M.VERSION = \"$version\"$" exponentialcms/init.lua || { echo "::error::exponentialcms/init.lua is not version $version"; exit 1; }
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "$(git rev-parse HEAD)" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+          { echo "TAG=$tag"; echo "VERSION=$version"; echo "ROCKSPEC=$rockspec"; } >> "$GITHUB_ENV"
+      - uses: leafo/gh-actions-lua@v13
+        with:
+          luaVersion: "5.4"
+      - uses: leafo/gh-actions-luarocks@v6
+      - name: Test before releasing
+        run: |
+          luarocks install busted && luarocks install dkjson && luarocks install lua-cjson
+          busted
+      - name: The source rock
+        run: |
+          mkdir -p dist
+          cp "$ROCKSPEC" dist/
+          (cd dist && luarocks pack "$ROCKSPEC" && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+      - name: GitHub release with the rock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "the release $TAG exists; it is never changed"; exit 0; fi
+          notes=$(awk "/^## $VERSION\$/{f=1;next} /^## /{f=0} f" CHANGELOG.md)
+          gh release create "$TAG" --title "$TAG" --notes "$notes" dist/*
+      - name: luarocks.org (exponentialcms-client), never a version that is there already
+        env:
+          LUAROCKS_API_KEY: ${{ secrets.LUAROCKS_API_KEY }}
+        run: |
+          if [ -z "$LUAROCKS_API_KEY" ]; then
+            echo "::notice::LUAROCKS_API_KEY is not set: not published to luarocks.org (OWNER-CHECKLIST.md)"; exit 0
+          fi
+          if luarocks search --porcelain exponentialcms-client | awk -v v="$VERSION-1" '$1 == "exponentialcms-client" && $2 == v { found = 1 } END { exit !found }'; then
+            echo "exponentialcms-client $VERSION-1 is on luarocks.org already"; exit 0
+          fi
+          luarocks upload "$ROCKSPEC" --api-key="$LUAROCKS_API_KEY"
+          echo "PASS exponentialcms-client $VERSION-1 on luarocks.org"

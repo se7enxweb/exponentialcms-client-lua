@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The contract in schema/ is valid OpenAPI 3.1 and the generated code is what it generates.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openapi-spec-validator==0.7.2
+      - run: python3 scripts/validate.py
+      - run: scripts/generate.sh
+      - name: The generated client is current
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then git status --short | head -40; git diff | head -200; echo "::error::run scripts/generate.sh and commit the result"; exit 1; fi
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leafo/gh-actions-lua@v13
+        with:
+          luaVersion: "5.4"
+      - uses: leafo/gh-actions-luarocks@v6
+      - run: luarocks install luacheck
+      - run: luacheck exponentialcms spec examples/nvim
+      - run: luarocks lint exponentialcms-client-*-1.rockspec
+
+  # busted with a fake transport, then the LuaSocket transport against a stand-in server, then the installed rock.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        lua: ["5.1", "5.2", "5.3", "5.4", "luajit-2.1"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leafo/gh-actions-lua@v13
+        with:
+          luaVersion: ${{ matrix.lua }}
+      - uses: leafo/gh-actions-luarocks@v6
+      - run: luarocks install busted
+      - run: luarocks install dkjson
+      - run: luarocks install lua-cjson
+      - run: luarocks install luasocket
+      - run: busted --output=TAP
+      - name: LuaSocket transport against the stand-in server
+        run: |
+          python3 spec/integration/mock_server.py 8090 &
+          for _ in $(seq 1 50); do curl -fsS -o /dev/null -H 'Accept: application/json' http://127.0.0.1:8090/api/content/v1/version && break; sleep 0.2; done
+          lua spec/integration/run.lua
+      - name: The rock installs and loads
+        run: |
+          luarocks make exponentialcms-client-*-1.rockspec
+          cd /
+          lua -e 'local e = require("exponentialcms"); print(e.USER_AGENT .. " schema " .. e.SCHEMA_HASH .. " json " .. e.json.backend())'
+
+  # The OpenResty example (examples/openresty/nginx.conf) in the official image, lua-resty-http on cosockets,
+  # against the stand-in server.
+  openresty:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stand-in server
+        run: |
+          python3 spec/integration/mock_server.py 8090 &
+          for _ in $(seq 1 50); do curl -fsS -o /dev/null -H 'Accept: application/json' http://127.0.0.1:8090/api/content/v1/version && break; sleep 0.2; done
+      - name: OpenResty with the example
+        run: |
+          mkdir -p logs
+          docker run -d --name openresty --network host -v "$PWD:/work" -w /work \
+            -e EXPONENTIAL_BASE_URL=http://127.0.0.1:8090/api/content/v1 \
+            openresty/openresty:1.31-alpine-fat \
+            sh -c 'opm get ledgetech/lua-resty-http && openresty -p /work/ -c examples/openresty/nginx.conf'
+          for _ in $(seq 1 100); do curl -fsS -o /dev/null http://127.0.0.1:8080/content/57 2>/dev/null && break; sleep 0.3; done
+          docker logs openresty 2>&1 | tail -20
+      - name: The location renders the content, revalidates with the ETag and answers 404
+        run: |
+          set -x
+          first=$(curl -fsS -D first.h http://127.0.0.1:8080/content/57)
+          echo "$first" | grep -F '<h1>About us</h1>'
+          grep -i 'x-exponential-cache: fetched' first.h
+          curl -fsS -D second.h -o second.html http://127.0.0.1:8080/content/57
+          grep -F '<h1>About us</h1>' second.html
+          grep -i 'x-exponential-cache: revalidated' second.h
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/content/999)" = 404
+      - if: always()
+        run: docker logs openresty 2>&1 | tail -50 || true
+
+  # The Neovim transport (curl through vim.system), blocking and with a callback, and the example plugin.
+  neovim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: stable
+      - name: Neovim against the stand-in server
+        run: |
+          python3 spec/integration/mock_server.py 8090 &
+          for _ in $(seq 1 50); do curl -fsS -o /dev/null -H 'Accept: application/json' http://127.0.0.1:8090/api/content/v1/version && break; sleep 0.2; done
+          nvim --version | head -1
+          nvim -l spec/integration/run.lua
+          nvim --headless -l spec/integration/nvim_plugin.lua
