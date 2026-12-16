@@ -1,4 +1,5 @@
--- The Neovim example plugin against spec/integration/mock_server.py: nvim --headless -l spec/integration/nvim_plugin.lua
+-- The Neovim example plugin against spec/integration/mock_server.py:
+--   nvim --headless -l spec/integration/nvim_plugin.lua
 -- luacheck: globals vim
 vim.g.exponential_base_url = "http://127.0.0.1:8090/api/content/v1"
 vim.cmd("source examples/nvim/plugin/exponential.lua")
