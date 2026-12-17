@@ -32,6 +32,16 @@ check(err304 and err304.not_modified == true, "If-None-Match gives not_modified"
 local _, err404 = client:get_content(999)
 check(err404 and err404.kind == "api" and err404.code == "not_found" and err404:is_not_found(), "404 is not_found")
 
+local resolved, err_resolve = client:resolve("/about-us")
+check(err_resolve == nil and resolved and resolved.id == 57, "resolve sends the alias as urlAlias and path")
+
+local moved, err_move = client:editorial_location_move(59, { newParentNodeId = 2 })
+check(err_move == nil and moved and moved.status == "DONE" and moved.nodeId == 59, "a POST sends its JSON body")
+
+local _, err_bad = client:editorial_location_move(59, { newParentNodeId = 3 })
+check(err_bad and err_bad.kind == "api" and err_bad.status == 400 and err_bad.code == "bad_request",
+  "a problem answer to a POST")
+
 local page = client:list_children(2, { limit = 2 })
 check(page and page.total == 42 and #page.items == 2, "list_children reads a page")
 

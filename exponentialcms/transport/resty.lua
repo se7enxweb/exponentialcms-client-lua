@@ -6,7 +6,7 @@
 
 local M = {}
 
--- request: { method, url, headers, timeout (seconds), ssl_verify } -> { status, headers, body } or nil, message
+-- request: { method, url, headers, body, timeout (seconds), ssl_verify } -> { status, headers, body } or nil, message
 function M.request(request)
   local ok, http = pcall(require, "resty.http")
   if not ok then return nil, "lua-resty-http is not installed (opm get ledgetech/lua-resty-http)" end
@@ -16,6 +16,7 @@ function M.request(request)
   local res, err = httpc:request_uri(request.url, {
     method = request.method or "GET",
     headers = request.headers,
+    body = request.body,
     ssl_verify = request.ssl_verify ~= false,
   })
   if not res then return nil, err end

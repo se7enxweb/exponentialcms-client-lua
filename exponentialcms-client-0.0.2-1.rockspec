@@ -1,9 +1,9 @@
 rockspec_format = "3.0"
 package = "exponentialcms-client"
-version = "0.0.1-1"
+version = "0.0.2-1"
 source = {
   url = "git+https://github.com/se7enxweb/exponentialcms-client-lua.git",
-  tag = "v0.0.1",
+  tag = "v0.0.2",
 }
 description = {
   summary = "Lua client of the Exponential CMS content REST API, generated from the kernel's headless contract",

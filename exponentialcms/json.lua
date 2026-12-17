@@ -120,4 +120,79 @@ function M.strip_null(value)
   return value
 end
 
+-- The JSON encoder of request bodies, in plain Lua (the same text with every backend). A table is an array when its
+-- keys are 1..n (n > 0), an object otherwise (an empty table is {}); json.array(t) marks a table as an array, so
+-- that an empty one is []. json.null is null. Answers the text, or nil and a message.
+local ARRAY = setmetatable({}, { __mode = "k" })
+
+function M.array(value)
+  ARRAY[value] = true
+  return value
+end
+
+local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r",
+  ["\t"] = "\\t" }
+
+local function encode_string(text)
+  return '"' .. text:gsub('[%c"\\]', function(ch)
+    return ESCAPES[ch] or string.format("\\u%04x", string.byte(ch))
+  end) .. '"'
+end
+
+local function is_array(value)
+  if ARRAY[value] then return true end
+  local count = 0
+  for key in pairs(value) do
+    if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then return false end
+    count = count + 1
+  end
+  return count > 0 and count == #value
+end
+
+local function encode_value(value, seen)
+  local kind = type(value)
+  if value == M.null then return "null" end
+  if kind == "string" then return encode_string(value) end
+  if kind == "boolean" then return value and "true" or "false" end
+  if kind == "number" then
+    if value ~= value or value == math.huge or value == -math.huge then
+      return nil, "a number that JSON cannot write: " .. tostring(value)
+    end
+    if value == math.floor(value) and value > -2 ^ 53 and value < 2 ^ 53 then
+      return string.format("%d", value)
+    end
+    return string.format("%.17g", value)
+  end
+  if kind ~= "table" then return nil, "a " .. kind .. " is not JSON" end
+  if seen[value] then return nil, "a table that contains itself" end
+  seen[value] = true
+  local parts = {}
+  if is_array(value) then
+    for index = 1, #value do
+      local text, message = encode_value(value[index], seen)
+      if not text then return nil, message end
+      parts[#parts + 1] = text
+    end
+    seen[value] = nil
+    return "[" .. table.concat(parts, ",") .. "]"
+  end
+  local keys = {}
+  for key in pairs(value) do
+    if type(key) ~= "string" then return nil, "an object key that is not a string: " .. tostring(key) end
+    keys[#keys + 1] = key
+  end
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    local text, message = encode_value(value[key], seen)
+    if not text then return nil, message end
+    parts[#parts + 1] = encode_string(key) .. ":" .. text
+  end
+  seen[value] = nil
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+function M.encode(value)
+  return encode_value(value, {})
+end
+
 return M
