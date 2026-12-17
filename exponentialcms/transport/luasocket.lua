@@ -11,7 +11,7 @@ local function lower_headers(headers)
   return out
 end
 
--- request: { method, url, headers, timeout (seconds) } -> { status, headers, body } or nil, message
+-- request: { method, url, headers, body, timeout (seconds) } -> { status, headers, body } or nil, message
 function M.request(request)
   local ok, http = pcall(require, "socket.http")
   if not ok then return nil, "luasocket is not installed (luarocks install luasocket)" end
@@ -23,12 +23,22 @@ function M.request(request)
     requester = https
   end
   local chunks = {}
+  local headers_out, source = request.headers, nil
+  if request.body then
+    headers_out = {}
+    for name, value in pairs(request.headers or {}) do
+      headers_out[name] = value
+    end
+    headers_out["Content-Length"] = tostring(#request.body)
+    source = ltn12.source.string(request.body)
+  end
   local saved = requester.TIMEOUT
   requester.TIMEOUT = request.timeout
   local result, status, headers = requester.request({
     url = request.url,
     method = request.method or "GET",
-    headers = request.headers,
+    headers = headers_out,
+    source = source,
     sink = ltn12.sink.table(chunks),
     redirect = false,
   })

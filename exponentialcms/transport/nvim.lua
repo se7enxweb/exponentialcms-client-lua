@@ -29,6 +29,10 @@ local function command(request, header_file, body_file)
     cmd[#cmd + 1] = "--header"
     cmd[#cmd + 1] = name .. ": " .. value
   end
+  if request.body then
+    cmd[#cmd + 1] = "--data-binary"
+    cmd[#cmd + 1] = request.body
+  end
   cmd[#cmd + 1] = "--url"
   cmd[#cmd + 1] = request.url
   return cmd

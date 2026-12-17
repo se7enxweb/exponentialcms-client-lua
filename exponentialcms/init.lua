@@ -5,8 +5,10 @@
 --   local content, err, meta = client:get_content(57)
 --
 -- Every operation of the contract (exponentialcms/generated.lua) is a method of the client. Its required
--- parameters are positional, in contract order; the optional ones go in a table after them, by their snake_case
--- name (limit, cursor, sort, lang, image_aliases, if_none_match ...). A call answers value, err, meta: the decoded
+-- parameters are positional, in contract order, then the request body when the operation requires one (a table,
+-- sent as JSON); the optional ones go in a table after them, by their snake_case name (limit, cursor, sort, lang,
+-- image_aliases, if_none_match ..., and body for an optional request body). A list parameter is a table of
+-- values, sent comma separated. A call answers value, err, meta: the decoded
 -- JSON on success (err nil), or nil and an exponentialcms.Error; meta (exponentialcms.Meta) has the headers of the
 -- answer in both cases. With opts.callback the answer goes to callback(value, err, meta) instead (asynchronous with
 -- the Neovim transport).
@@ -19,7 +21,7 @@ local Meta = require("exponentialcms.meta")
 
 local M = {}
 
-M.VERSION = "0.0.1"
+M.VERSION = "0.0.2"
 M.USER_AGENT = "exponentialcms-client-lua/" .. M.VERSION
 M.SCHEMA_HASH = generated.SCHEMA_HASH
 M.schemas = generated.schemas
@@ -125,6 +127,20 @@ end
 -- The text a parameter is sent as, or nil and a message.
 local function param_text(param, value)
   local kind = param.type.kind
+  if kind == "list" then
+    -- style form, explode false: the values comma separated, each percent-encoded (the answer is encoded already;
+    -- a string is taken as the values written comma separated)
+    if type(value) == "string" then return (url.encode(value):gsub("%%2C", ",")) end
+    if type(value) ~= "table" then return nil, param.name .. " must be a list" end
+    local item = { name = param.name, type = param.type.of, minimum = param.minimum, maximum = param.maximum }
+    local texts = {}
+    for index, entry in ipairs(value) do
+      local text, message = param_text(item, entry)
+      if not text then return nil, message .. " (item " .. index .. ")" end
+      texts[#texts + 1] = url.encode(text)
+    end
+    return table.concat(texts, ",")
+  end
   if kind == "integer" then
     if not is_integer(value) then return nil, param.name .. " must be an integer" end
     if param.minimum and value < param.minimum then return nil, param.name .. " must be at least " .. param.minimum end
@@ -151,7 +167,7 @@ end
 -- The request an operation makes from its arguments (by name), or nil and an Error.
 function Client:build_request(op, args)
   local values = {}
-  local known = { callback = true }
+  local known = { callback = true, body = op.body ~= nil }
   for _, param in ipairs(op.params) do
     known[param.name], known[param.wire] = true, true
     local value = args[param.name]
@@ -190,7 +206,7 @@ function Client:build_request(op, args)
     local value = values[param.name]
     if value ~= nil then
       if param.location == "query" then
-        query[#query + 1] = { param.wire, value }
+        query[#query + 1] = { param.wire, value, encoded = param.type.kind == "list" }
       elseif param.location == "header" then
         headers[param.wire] = value
       end
@@ -198,10 +214,23 @@ function Client:build_request(op, args)
   end
   local address = self.base_url .. "/" .. table.concat(path, "/")
   if #query > 0 then address = address .. "?" .. url.query(query) end
+  local body
+  if op.body then
+    if args.body == nil then
+      if op.body.required then return nil, invalid(op, "body is required") end
+    else
+      if type(args.body) ~= "table" then return nil, invalid(op, "body must be a table") end
+      local text, message = json.encode(args.body)
+      if not text then return nil, invalid(op, "body: " .. message) end
+      body = text
+      headers["Content-Type"] = "application/json"
+    end
+  end
   return {
-    method = "GET",
+    method = op.http_method or "GET",
     url = address,
     headers = headers,
+    body = body,
     timeout = self.timeout,
     ssl_verify = self.ssl_verify,
   }
@@ -274,6 +303,7 @@ for _, op in ipairs(generated.operations) do
   for _, param in ipairs(op.params) do
     if param.required then required[#required + 1] = param.name end
   end
+  if op.body and op.body.required then required[#required + 1] = "body" end
   local count = #required
   Client[op.method] = function(self, ...)
     local positional = { ... }
@@ -290,6 +320,18 @@ for _, op in ipairs(generated.operations) do
     end
     return self:call(op.method, args)
   end
+end
+
+-- The content at a URL alias ("/about-us"; "/" is the root of the siteaccess), with the options of resolve_path.
+-- The alias is sent as urlAlias and as path: a current kernel takes urlAlias when both are there, and an older one,
+-- which asks for path, still answers.
+function Client:resolve(alias, opts)
+  local args = {}
+  for key, value in pairs(opts or {}) do
+    args[key] = value
+  end
+  args.url_alias, args.path = alias, alias
+  return self:call("resolve_path", args)
 end
 
 -- A field of a content (content.fields[name]), nil when it is not there or null.
@@ -317,6 +359,8 @@ local function check(type_, value, where, path)
   elseif kind == "string" or kind == "datetime" or kind == "enum" then
     -- an enum of an answer is open: a newer installation may send a value this client does not know
     if type(value) ~= "string" then return nil, path .. " is not a string" end
+  elseif kind == "any" then
+    return true
   elseif kind == "map" then
     if type(value) ~= "table" then return nil, path .. " is not an object" end
   elseif kind == "list" then

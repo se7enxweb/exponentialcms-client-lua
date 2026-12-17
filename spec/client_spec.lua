@@ -99,10 +99,56 @@ describe("a request", function()
     local client, transport = client_with({ { status = 200, headers = {}, body = fixture("content.json") },
       { status = 200, headers = {}, body = fixture("content.json") } })
     client:get_content_by_remote_id("a b/c?")
-    client:resolve_path("/news/hello world")
+    client:resolve("/news/hello world")
     assert.are.equal("https://www.example.com/api/content/v1/content/remote/a%20b%2Fc%3F", transport.requests[1].url)
-    assert.are.equal("https://www.example.com/api/content/v1/resolve?path=%2Fnews%2Fhello%20world",
+    assert.are.equal(
+      "https://www.example.com/api/content/v1/resolve?urlAlias=%2Fnews%2Fhello%20world&path=%2Fnews%2Fhello%20world",
       transport.requests[2].url)
+  end)
+
+  it("sends list parameters comma separated", function()
+    local client, transport = client_with({ { status = 200, headers = {}, body = "{}" },
+      { status = 200, headers = {}, body = "{}" } })
+    local _, err = client:access_check({ "content/read", "content/edit" })
+    assert.is_nil(err)
+    client:access_capabilities({ 2, 59 })
+    assert.are.equal("https://www.example.com/api/content/v1/access/check?functions=content%2Fread,content%2Fedit",
+      transport.requests[1].url)
+    assert.are.equal("https://www.example.com/api/content/v1/access/capabilities?nodeIds=2,59",
+      transport.requests[2].url)
+    local value, invalid = client:access_capabilities({ 2, "three" })
+    assert.is_nil(value)
+    assert.are.equal("invalid", invalid.kind)
+  end)
+
+  it("sends a request body as JSON", function()
+    local client, transport = client_with({ { status = 200, headers = {},
+      body = '{"status":"DONE","contentId":57,"nodeId":59,"version":null}' } })
+    local result, err = client:editorial_location_move(59, { newParentNodeId = 2 })
+    assert.is_nil(err)
+    assert.are.equal("DONE", result.status)
+    assert.are.equal(59, result.nodeId)
+    assert.is_true(exponentialcms.check("EditorialContentResult", result))
+    local request = transport.requests[1]
+    assert.are.equal("POST", request.method)
+    assert.are.equal("https://www.example.com/api/content/v1/editorial/locations/59/move", request.url)
+    assert.are.equal("application/json", request.headers["Content-Type"])
+    assert.are.equal('{"newParentNodeId":2}', request.body)
+    local _, missing = client:editorial_location_move(59)
+    assert.are.equal("invalid", missing.kind)
+    assert.are.equal(1, #transport.requests)
+  end)
+
+  it("sends an optional body and reads a problem answer to it", function()
+    local client, transport = client_with({ { status = 403, headers = { ["content-type"] = "application/problem+json" },
+      body = '{"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden","detail":"Not allowed."}' } })
+    local value, err = client:editorial_location_remove(59, { body = { moveToTrash = false } })
+    assert.is_nil(value)
+    assert.are.equal("api", err.kind)
+    assert.are.equal(403, err.status)
+    assert.are.equal("forbidden", err.code)
+    assert.are.equal("DELETE", transport.requests[1].method)
+    assert.are.equal('{"moveToTrash":false}', transport.requests[1].body)
   end)
 
   it("lists a page with the optional parameters", function()
@@ -247,6 +293,16 @@ describe("the JSON backends", function()
       assert.is_nil(json.decode("{nope"))
     end)
   end
+end)
+
+describe("the JSON encoder", function()
+  it("writes request bodies", function()
+    assert.are.equal('{"a":[1,2.5,"x"],"b":{},"c":null,"d":true,"e":"q\\"\\n"}',
+      json.encode({ e = 'q"\n', d = true, c = json.null, b = {}, a = { 1, 2.5, "x" } }))
+    assert.are.equal("[]", json.encode(json.array({})))
+    assert.is_nil(json.encode({ [true] = 1 }))
+    assert.is_nil(json.encode({ f = function() end }))
+  end)
 end)
 
 describe("the transports", function()

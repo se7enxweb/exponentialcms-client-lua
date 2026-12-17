@@ -51,13 +51,21 @@ end
 
 local content, err2 = client:get_content(57)
 if err2 and err2:is_not_found() then print("not there, or not readable") end
+
+local result, err3 = client:editorial_location_move(59, { newParentNodeId = 2 })
+if result then print(result.status, result.nodeId) else print(tostring(err3)) end
 ```
 
-- Every operation of the contract is a method of the client: `list_classes`, `get_class`, `get_content`,
-  `get_content_by_remote_id`, `get_location`, `list_children`, `resolve_path`, `search`, `get_version`,
-  `get_open_api_document`. The required parameters are positional, in contract order; the optional ones go in a
-  table after them by their snake_case name (`limit`, `offset`, `cursor`, `sort`, `order`, `class`, `depth`, `lang`,
-  `image_aliases`, `if_none_match` ...). `client:call("listChildren", { location_id = 2, limit = 10 })` takes every
+- Every operation of the contract is a method of the client, GET, POST, PUT, PATCH and DELETE alike: `get_content`,
+  `list_children`, `search`, `resolve_path`, the editorial operations (`editorial_drafts_create`,
+  `editorial_drafts_publish`, `editorial_location_move` ...), the media and access operations and the rest of
+  `exponentialcms.operations`. The required parameters are positional, in contract order, then the request body when
+  the operation requires one; the optional ones go in a table after them by their snake_case name (`limit`,
+  `offset`, `cursor`, `sort`, `order`, `class`, `depth`, `lang`, `image_aliases`, `if_none_match` ..., and `body`
+  for an optional request body). A body is a table with the names of the API, sent as JSON
+  (`exponentialcms.json.array(t)` marks an empty list); a list parameter is a table, sent comma separated.
+  `client:resolve("/about-us")` reads the content at a URL alias and sends it as `urlAlias` and as `path`, so that
+  kernels from before `urlAlias` answer too. `client:call("listChildren", { location_id = 2, limit = 10 })` takes every
   argument by name.
 - A call answers `value, err, meta`. `value` is the decoded JSON (nil on an error); `err` is an
   `exponentialcms.Error` with `kind` (`api`, `status`, `not_modified`, `decode`, `transport`, `invalid`), `status`,
@@ -218,8 +226,8 @@ The same contract, generated for other platforms. The contract itself is describ
 
 ## Versions
 
-The first version is 0.0.1 (the rockspec `exponentialcms-client-0.0.1-1.rockspec` and `exponentialcms.VERSION`). A
-version is a tag `v<version>` on `main`; a published version is never changed or replaced. The supported Lua versions
+The first version was 0.0.1; the current one is in the rockspec `exponentialcms-client-<version>-1.rockspec` and
+`exponentialcms.VERSION`. A version is a tag `v<version>` on `main`; a published version is never changed or replaced. The supported Lua versions
 only grow in a new version.
 
 ## Licensing
