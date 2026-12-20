@@ -24,9 +24,14 @@ validates it as OpenAPI 3.1, regenerates the client and opens a pull request.
 
 ## Install
 
+The rock is not on luarocks.org yet. Until it is, install the source rock of a
+[GitHub release](https://github.com/se7enxweb/exponentialcms-client-lua/releases):
+
 ```sh
-luarocks install exponentialcms-client
+luarocks install https://github.com/se7enxweb/exponentialcms-client-lua/releases/download/v0.0.2/exponentialcms-client-0.0.2-1.src.rock
 ```
+
+Once it is on luarocks.org: `luarocks install exponentialcms-client`.
 
 Then the transport of your runtime (table above). Without LuaRocks, copy `exponentialcms/` onto your `package.path`.
 
