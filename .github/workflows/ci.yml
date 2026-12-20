@@ -82,10 +82,13 @@ jobs:
           docker run -d --name openresty --network host -v "$PWD:/work" -w /work \
             -e EXPONENTIAL_BASE_URL=http://127.0.0.1:8090/api/content/v1 \
             openresty/openresty:1.31-alpine-fat \
-            sh -c 'opm get ledgetech/lua-resty-http && openresty -p /work/ -c examples/openresty/nginx.conf'
-          # ready when it answers; content 999 (404), so the test below makes the first request for content 57
-          for _ in $(seq 1 100); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/content/999)" = 404 ] && break; sleep 0.3; done
+            sh -c 'for i in 1 2 3; do luarocks install lua-resty-http 0.17.2-0 && break; opm get ledgetech/lua-resty-http && break; sleep 5; done; openresty -p /work/ -c examples/openresty/nginx.conf'
+          # ready when it answers; content 999 (404), so the test below makes the first request for content 57.
+          # lua-resty-http comes from LuaRocks, opm.openresty.org only as the fallback (it answered 502 for hours).
+          ready=
+          for _ in $(seq 1 300); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/content/999)" = 404 ] && { ready=1; break; }; sleep 0.3; done
           docker logs openresty 2>&1 | tail -20
+          [ -n "$ready" ] || { echo "::error::OpenResty did not start"; exit 1; }
       - name: The location renders the content, revalidates with the ETag and answers 404
         run: |
           set -x
