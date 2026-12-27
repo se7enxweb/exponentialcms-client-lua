@@ -10,7 +10,7 @@ import sys
 import urllib.parse
 
 FIXTURES = pathlib.Path(__file__).resolve().parent.parent / "fixtures"
-SCHEMA = "32822b8b68a6"
+SCHEMA = json.loads((FIXTURES.parent.parent / "schema" / "SOURCE.json").read_text())["schemaHash"]
 ROUTES = {
     "/api/content/v1/content/57": ("content.json", '"c57-1"'),
     "/api/content/v1/locations/2/children": ("page.json", '"l2-1"'),
