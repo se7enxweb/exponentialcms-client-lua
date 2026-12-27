@@ -75,6 +75,12 @@ describe("a request", function()
     assert.are.equal("About us", exponentialcms.field(content, "title"))
     assert.is_nil(exponentialcms.field(content, "image"))
     assert.is_true(exponentialcms.check("Content", content))
+    local intro = exponentialcms.field(content, "intro")
+    assert.is_true(exponentialcms.check("RichText", intro))
+    assert.are.equal("factbox", intro.customTags[1].name)
+    assert.are.equal("Facts", intro.customTags[1].attributes[1].value)
+    assert.are.equal("note", intro.customTags[1].children[1].name)
+    assert.are.equal("Nested", intro.customTags[1].children[1].text)
     local request = transport.requests[1]
     assert.are.equal("GET", request.method)
     assert.are.equal("https://www.example.com/api/content/v1/content/57?lang=eng-GB&imageAliases=large%2Csmall",
